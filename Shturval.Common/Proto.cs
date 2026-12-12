@@ -29,6 +29,9 @@ public enum MsgType : byte
     Key = 14,           // ushort vk, ushort scan, byte flags (1 = down, 2 = extended)
     CtrlAltDel = 15,
     TypeText = 16,      // текст UTF-8 — напечатать на удалённом ПК
+
+    // в обе стороны
+    Clipboard = 17,     // текст UTF-8: агент шлёт при изменении буфера (пустой — признак поддержки), консоль — чтобы задать буфер
 }
 
 public static class Packets

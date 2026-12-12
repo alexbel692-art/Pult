@@ -114,11 +114,13 @@ sealed class RemoteSession
         banner?.Show($"Подключён администратор · {_ip}");
 
         var frames = FrameLoopAsync(linked.Token);
+        var clip = ClipboardLoopAsync(linked.Token);
         try { await ReceiveLoopAsync(linked.Token); }
         finally
         {
             linked.Cancel();
             try { await frames; } catch { }
+            try { await clip; } catch { }
             banner?.Close();
         }
     }
@@ -172,7 +174,35 @@ sealed class RemoteSession
                 case MsgType.CtrlAltDel:
                     SendCtrlAltDel();
                     break;
+                case MsgType.Clipboard:
+                {
+                    // синхронно: следующее сообщение (обычно Ctrl+V) должно увидеть уже новый буфер
+                    if (p.Length > 4 * 1024 * 1024) break;
+                    Clip.SetText(Encoding.UTF8.GetString(p));
+                    _ownSeq = Clip.Sequence();
+                    break;
+                }
             }
+        }
+    }
+
+    uint _ownSeq; // номер буфера после нашей записи — чтобы не отсылать консоли её же текст
+
+    /// <summary>Следит за буфером обмена пользователя и отправляет новый текст консоли.</summary>
+    async Task ClipboardLoopAsync(CancellationToken ct)
+    {
+        await _ch.SendAsync(MsgType.Clipboard, Array.Empty<byte>(), ct); // признак: агент умеет буфер
+        uint last = Clip.Sequence();
+        while (!ct.IsCancellationRequested)
+        {
+            await Task.Delay(300, ct);
+            uint seq = Clip.Sequence();
+            if (seq == last) continue;
+            last = seq;
+            if (seq == _ownSeq) continue;
+            var text = Clip.GetText();
+            if (string.IsNullOrEmpty(text) || text.Length > 1_000_000) continue;
+            await _ch.SendAsync(MsgType.Clipboard, Encoding.UTF8.GetBytes(text), ct);
         }
     }
 

@@ -127,3 +127,40 @@ static class Input
 
     static void Send(INPUT input) => SendInput(1, new[] { input }, Marshal.SizeOf<INPUT>());
 }
+
+/// <summary>
+/// Буфер обмена пользователя. Через WinForms (OLE) в отдельном STA-потоке: OpenClipboard(NULL)
+/// не даёт записать данные, а у WinForms есть свои повторы, если буфер занят другой программой.
+/// </summary>
+static class Clip
+{
+    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
+
+    public static uint Sequence() => GetClipboardSequenceNumber();
+
+    static void Sta(Action action)
+    {
+        var t = new Thread(() =>
+        {
+            try { action(); }
+            catch (Exception ex) { Log.Write("буфер обмена: " + ex.Message); }
+        });
+        t.SetApartmentState(ApartmentState.STA);
+        t.IsBackground = true;
+        t.Start();
+        t.Join(3000);
+    }
+
+    public static void SetText(string text) => Sta(() =>
+    {
+        if (text.Length == 0) Clipboard.Clear();
+        else Clipboard.SetDataObject(text, true, 10, 50);
+    });
+
+    public static string? GetText()
+    {
+        string? result = null;
+        Sta(() => { if (Clipboard.ContainsText()) result = Clipboard.GetText(); });
+        return result;
+    }
+}
