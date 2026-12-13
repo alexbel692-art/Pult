@@ -44,12 +44,14 @@ static class Installer
         if (cfg.Allow.Count == 0) Console.WriteLine("ВНИМАНИЕ: --allow не задан, подключаться можно с любого адреса сети.");
 
         StopService();
-        KillOtherInstances();
-
+        KillOtherInstances(includeService: true);
+        bool done = false;
+        try
+        {
         Directory.CreateDirectory(InstallDir);
         var self = Path.GetFullPath(Environment.ProcessPath!);
         if (!string.Equals(self, Path.GetFullPath(InstalledExe), StringComparison.OrdinalIgnoreCase))
-            File.Copy(self, InstalledExe, overwrite: true);
+            CopyWithRetry(self, InstalledExe);
 
         cfg.Save();
         // папка с настройками — только SYSTEM и администраторы
@@ -76,6 +78,13 @@ static class Installer
         }
 
         using (var sc = new ServiceController(AgentService.Name)) sc.Start();
+        done = true;
+        }
+        finally
+        {
+            // что бы ни случилось при обновлении — служба должна снова работать, иначе к ПК не подключиться
+            if (!done) StartServiceQuietly();
+        }
 
         Console.WriteLine($"Агент установлен и запущен. Порт {cfg.Port}, " +
                           $"доступ: {(cfg.Allow.Count > 0 ? string.Join(", ", cfg.Allow) : "любой адрес")}, " +
@@ -109,17 +118,45 @@ static class Installer
     }
 
     /// <summary>Завершить все остальные процессы ShturvalAgent (помощников).</summary>
-    public static void KillOtherInstances()
+    public static void KillOtherInstances(bool includeService = false)
     {
         foreach (var p in Process.GetProcessesByName("ShturvalAgent"))
         {
             using (p)
             {
                 if (p.Id == Environment.ProcessId) continue;
-                if (IsServiceProcess(p)) continue;
+                if (IsServiceProcess(p))
+                {
+                    if (!includeService) continue;
+                    // служба уже остановлена, но процесс может ещё завершаться и держать файл exe
+                    try { if (!p.WaitForExit(10000)) { p.Kill(); p.WaitForExit(3000); } } catch { }
+                    continue;
+                }
                 try { p.Kill(); p.WaitForExit(3000); } catch { }
             }
         }
+    }
+
+    /// <summary>Копирование с повторами: файл может быть ещё занят завершающимся процессом или антивирусом.</summary>
+    static void CopyWithRetry(string from, string to)
+    {
+        for (int i = 1; ; i++)
+        {
+            try { File.Copy(from, to, overwrite: true); return; }
+            catch (IOException) when (i < 15) { Thread.Sleep(1000); }
+            catch (UnauthorizedAccessException) when (i < 15) { Thread.Sleep(1000); }
+        }
+    }
+
+    static void StartServiceQuietly()
+    {
+        try
+        {
+            using var sc = new ServiceController(AgentService.Name);
+            if (sc.Status == ServiceControllerStatus.Stopped) sc.Start();
+            Console.WriteLine("Обновление не завершено, служба запущена с прежней версией.");
+        }
+        catch { }
     }
 
     static bool IsServiceProcess(Process p) => p.SessionId == 0;
