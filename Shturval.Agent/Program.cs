@@ -26,6 +26,8 @@ static class Program
                 return RunHelper();
             case "install":
                 return Installer.Install(args[1..]);
+            case "selfupdate": // запускает служба, когда ИнфраПульт прислал новую версию
+                return Installer.SelfUpdate();
             case "uninstall":
                 return Installer.Uninstall(args[1..]);
             case "setpass":

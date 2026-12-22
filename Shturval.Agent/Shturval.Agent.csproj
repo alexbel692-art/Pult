@@ -15,11 +15,13 @@
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <ApplicationIcon>..\assets\shturval.ico</ApplicationIcon>
     <Product>Штурвал</Product>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Shturval.Common\Shturval.Common.csproj" />
     <!-- Пакет Microsoft из состава .NET: базовый класс службы Windows -->
     <PackageReference Include="System.ServiceProcess.ServiceController" Version="8.0.1" />
+    <!-- Пакет Microsoft: запросы WMI (диски, память, датчики) -->
+    <PackageReference Include="System.Management" Version="8.0.0" />
   </ItemGroup>
 </Project>

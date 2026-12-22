@@ -13,7 +13,7 @@ sealed class HelperServer
     readonly AgentConfig _cfg;
     readonly byte[] _key, _salt;
     readonly DesktopWorker _worker = new();
-    readonly Dictionary<IPAddress, (int Fails, DateTime BlockedUntil)> _fails = new();
+    readonly LoginGuard _guard = new();
     readonly object _sync = new();
     CancellationTokenSource? _current;
 
@@ -44,7 +44,7 @@ sealed class HelperServer
             if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
 
             if (!_cfg.IsAllowed(ip)) { Log.Write($"отклонено, адреса нет в списке: {ip}"); return; }
-            if (IsBlocked(ip)) return;
+            if (_guard.IsBlocked(ip)) return;
             client.NoDelay = true;
 
             SecureChannel channel;
@@ -53,11 +53,11 @@ sealed class HelperServer
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
                 channel = await SecureChannel.AcceptAsync(client.GetStream(), _key, _salt, timeout.Token);
             }
-            catch (AuthFailedException) { RegisterFail(ip); Log.Write($"неверный пароль с {ip}"); return; }
+            catch (AuthFailedException) { _guard.Fail(ip); Log.Write($"неверный пароль с {ip}"); return; }
             catch (Exception ex) when (ex is EndOfStreamException or IOException) { return; } // проверка «в сети» из консоли
             catch (Exception ex) { Log.Write($"рукопожатие с {ip}: {ex.Message}"); return; }
 
-            lock (_fails) _fails.Remove(ip);
+            _guard.Success(ip);
 
             // одновременно — одна сессия; новое подключение вытесняет старое
             var cts = new CancellationTokenSource();
@@ -72,22 +72,6 @@ sealed class HelperServer
             }
             lock (_sync) { if (_current == cts) _current = null; }
             Log.Write($"отключился {ip}");
-        }
-    }
-
-    bool IsBlocked(IPAddress ip)
-    {
-        lock (_fails) return _fails.TryGetValue(ip, out var f) && f.BlockedUntil > DateTime.UtcNow;
-    }
-
-    void RegisterFail(IPAddress ip)
-    {
-        lock (_fails)
-        {
-            _fails.TryGetValue(ip, out var f);
-            f.Fails++;
-            if (f.Fails >= 5) { f.BlockedUntil = DateTime.UtcNow.AddMinutes(5); f.Fails = 0; Log.Write($"{ip} заблокирован на 5 минут"); }
-            _fails[ip] = f;
         }
     }
 }

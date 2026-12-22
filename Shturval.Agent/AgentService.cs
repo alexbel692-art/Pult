@@ -20,6 +20,7 @@ sealed class AgentService : ServiceBase
     volatile bool _stopping;
     EventWaitHandle? _cad;
     Process? _helper;
+    ManageServer? _manage;
     uint _helperSession = uint.MaxValue;
     DateTime _lastStart;
 
@@ -36,12 +37,16 @@ sealed class AgentService : ServiceBase
         Installer.KillOtherInstances();
         _thread = new Thread(Loop) { IsBackground = true };
         _thread.Start();
-        Log.Write("служба запущена");
+        try { if (Directory.Exists(IncomingFile.UpdateDir)) Directory.Delete(IncomingFile.UpdateDir, true); } catch { /* установщик ещё завершается */ }
+        _manage = new ManageServer();
+        _manage.Start();
+        Log.Write($"служба запущена, версия {AgentInfo.Version}");
     }
 
     protected override void OnStop()
     {
         _stopping = true;
+        _manage?.Stop();
         _cad?.Set();
         _thread?.Join(3000);
         KillHelper();

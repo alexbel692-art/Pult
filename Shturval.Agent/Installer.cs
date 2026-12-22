@@ -67,7 +67,7 @@ static class Installer
 
         Run("netsh", "advfirewall", "firewall", "delete", "rule", $"name={FirewallRule}");
         Run("netsh", "advfirewall", "firewall", "add", "rule", $"name={FirewallRule}", "dir=in", "action=allow",
-            "protocol=TCP", $"localport={cfg.Port}", $"program={InstalledExe}", "profile=any",
+            "protocol=TCP", $"localport={cfg.Port},{cfg.Port + 1}", $"program={InstalledExe}", "profile=any",
             $"remoteip={(cfg.Allow.Count > 0 ? string.Join(",", cfg.Allow) : "any")}");
 
         // разрешить службе нажимать Ctrl+Alt+Del
@@ -90,6 +90,50 @@ static class Installer
                           $"доступ: {(cfg.Allow.Count > 0 ? string.Join(", ", cfg.Allow) : "любой адрес")}, " +
                           $"плашка: {(cfg.Banner ? "да" : "нет")}.");
         return 0;
+    }
+
+    /// <summary>
+    /// Обновление, присланное ИнфраПультом: этот процесс — уже новая версия, запущенная службой.
+    /// Настройки и пароль сохраняются. Если новая служба не поднялась — возвращаем прежний файл.
+    /// </summary>
+    public static int SelfUpdate()
+    {
+        if (!IsAdmin()) return 1;
+        var backup = InstalledExe + ".old";
+        try
+        {
+            Thread.Sleep(1500); // дать службе ответить серверу, что обновление принято
+            Log.Write($"обновление до {AgentInfo.Version}");
+            File.Copy(InstalledExe, backup, overwrite: true);
+            int code = Install([]);
+            if (code == 0 && WaitRunning()) { Log.Write("обновление завершено"); return 0; }
+            Log.Write($"новая версия не запустилась (код {code}) — возвращаю прежнюю");
+        }
+        catch (Exception ex) { Log.Write("обновление: " + ex.Message + " — возвращаю прежнюю версию"); }
+
+        try
+        {
+            StopService();
+            KillOtherInstances(includeService: true);
+            if (File.Exists(backup)) CopyWithRetry(backup, InstalledExe);
+        }
+        catch (Exception ex) { Log.Write("возврат прежней версии: " + ex.Message); }
+        StartServiceQuietly();
+        return 1;
+    }
+
+    /// <summary>Служба запустилась и не упала в первые секунды.</summary>
+    static bool WaitRunning()
+    {
+        try
+        {
+            using var sc = new ServiceController(AgentService.Name);
+            sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(30));
+            Thread.Sleep(5000);
+            sc.Refresh();
+            return sc.Status == ServiceControllerStatus.Running;
+        }
+        catch { return false; }
     }
 
     public static int Uninstall(string[] args)

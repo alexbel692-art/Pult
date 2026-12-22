@@ -32,6 +32,11 @@ public enum MsgType : byte
 
     // в обе стороны
     Clipboard = 17,     // текст UTF-8: агент шлёт при изменении буфера (пустой — признак поддержки), консоль — чтобы задать буфер
+
+    // канал управления (порт экрана + 1): сервер ИнфраПульта -> служба и обратно
+    ManageRequest = 40, // JSON {id, cmd, ...}: info, report, inventory, power, begin/end (файл, обновление), removeOldAgent
+    ManageReply = 41,   // JSON {id, ok, error, data}; на каждый кусок файла — {chunk: true, ok}
+    ManageChunk = 42,   // кусок файла
 }
 
 public static class Packets

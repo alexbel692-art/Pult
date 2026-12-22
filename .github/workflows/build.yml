@@ -23,6 +23,14 @@ jobs:
       - name: Сборка агента
         run: dotnet publish Shturval.Agent/Shturval.Agent.csproj -c Release -o out/agent
 
+      - name: Проверка агента на живой Windows (служба, отчёт, файл, обновление)
+        shell: pwsh
+        run: |
+          node tests/e2e.js out/agent/ShturvalAgent.exe
+          $code = $LASTEXITCODE
+          Get-Content "$env:ProgramData\Shturval\agent.log" -Encoding UTF8 -ErrorAction SilentlyContinue
+          exit $code
+
       - name: Сборка консоли
         run: dotnet publish Shturval.Viewer/Shturval.Viewer.csproj -c Release -o out/viewer
 
