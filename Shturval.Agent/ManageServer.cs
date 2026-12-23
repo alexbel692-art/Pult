@@ -150,6 +150,7 @@ sealed class ManageServer
                         case "restartService": data = await Task.Run(() => Actions.RestartService((string?)req["name"] ?? "")); Log.Write($"{ip}: перезапуск службы {req["name"]}"); break;
                         case "clearPrint": data = await Task.Run(Actions.ClearPrint); Log.Write($"{ip}: очистка очереди печати"); break;
                         case "cleanTemp": data = await Task.Run(Actions.CleanTemp); Log.Write($"{ip}: удаление временных файлов"); break;
+                        case "prints": { long since = (long?)req["since"] ?? 0; data = await Task.Run(() => Prints.Read(since)); break; }
                         case "help": data = HelpDesk.Next(); break;
                         case "helpDone": HelpDesk.Done((string?)req["ticket"] ?? ""); break;
                         case "prepare":

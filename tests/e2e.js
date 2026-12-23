@@ -56,6 +56,13 @@ async function retry(fn, sec) { for (let i = 0; ; i++) try { return await fn(); 
   console.log((await ch.req('restartService', { name: 'Themes' })).text);
   await assert.rejects(ch.req('restartService', { name: 'нет-такой' }), /нет такой/);
   await assert.rejects(ch.req('restartService', { name: 'ShturvalAgent' }), /сам себя/);
+  // учёт печати: включаем журнал, печатаем в файл, ждём страницу; повторное чтение ничего не добавляет
+  const p0 = await ch.req('prints', { since: 0 });
+  require('child_process').execFileSync('powershell', ['-NoProfile', '-Command', `$ErrorActionPreference='Stop'; Add-PrinterDriver -Name 'Generic / Text Only'; Add-PrinterPort -Name 'C:\\e2e-print.prn'; Add-Printer -Name 'E2E' -DriverName 'Generic / Text Only' -PortName 'C:\\e2e-print.prn'; 'test' | Out-Printer -Name 'E2E'`], { stdio: 'inherit' });
+  let p1; for (let i = 0; i < 30; i++) { p1 = await ch.req('prints', { since: p0.last }); if (p1.rows.length) break; await new Promise(r => setTimeout(r, 1000)); }
+  console.log('печать:', JSON.stringify(p1));
+  if (!(p1.rows[0]?.printer === 'E2E' && p1.rows[0].pages >= 1)) throw new Error('страницы не посчитаны');
+  if ((await ch.req('prints', { since: p1.last })).rows.length) throw new Error('страницы посчитаны дважды');
   console.log((await ch.req('clearPrint')).text, '|', (await ch.req('cleanTemp')).text);
 
   // заявка «Нужна помощь»: ярлык есть, событие приходит сразу, снимок приложен

@@ -15,7 +15,7 @@
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <ApplicationIcon>..\assets\shturval.ico</ApplicationIcon>
     <Product>Штурвал</Product>
-    <Version>0.4.0</Version>
+    <Version>0.5.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Shturval.Common\Shturval.Common.csproj" />
