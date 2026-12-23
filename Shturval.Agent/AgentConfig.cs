@@ -16,6 +16,8 @@ sealed class AgentConfig
     public List<string> Allow { get; set; } = new();
     /// <summary>Показывать пользователю плашку «подключён администратор».</summary>
     public bool Banner { get; set; } = true;
+    /// <summary>Ярлык «Нужна помощь» на общем рабочем столе.</summary>
+    public bool HelpIcon { get; set; } = true;
     public string Salt { get; set; } = "";
     public string KeyProtected { get; set; } = "";
 

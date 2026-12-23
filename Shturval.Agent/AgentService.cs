@@ -21,6 +21,7 @@ sealed class AgentService : ServiceBase
     EventWaitHandle? _cad;
     Process? _helper;
     ManageServer? _manage;
+    HelpDesk? _help;
     uint _helperSession = uint.MaxValue;
     DateTime _lastStart;
 
@@ -38,8 +39,10 @@ sealed class AgentService : ServiceBase
         _thread = new Thread(Loop) { IsBackground = true };
         _thread.Start();
         try { if (Directory.Exists(IncomingFile.UpdateDir)) Directory.Delete(IncomingFile.UpdateDir, true); } catch { /* установщик ещё завершается */ }
-        _manage = new ManageServer();
+        _help = new HelpDesk();
+        _manage = new ManageServer(_help);
         _manage.Start();
+        _help.Start();
         Log.Write($"служба запущена, версия {AgentInfo.Version}");
     }
 
@@ -47,6 +50,7 @@ sealed class AgentService : ServiceBase
     {
         _stopping = true;
         _manage?.Stop();
+        _help?.Stop();
         _cad?.Set();
         _thread?.Join(3000);
         KillHelper();

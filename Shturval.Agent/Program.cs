@@ -24,6 +24,8 @@ static class Program
             case "helper":    // так запускает служба, в сессии пользователя
             case "debug":     // ручной запуск для отладки, без службы
                 return RunHelper();
+            case "callhelp": // ярлык «Нужна помощь» на рабочем столе
+                return HelpDesk.RunUi(args[1..]);
             case "install":
                 return Installer.Install(args[1..]);
             case "selfupdate": // запускает служба, когда ИнфраПульт прислал новую версию
@@ -36,7 +38,7 @@ static class Program
                 Console.WriteLine("""
                     Штурвал — агент удалённого управления
 
-                      ShturvalAgent install --password <пароль> [--allow 192.168.1.10,10.0.0.0/24] [--port 5650] [--no-banner]
+                      ShturvalAgent install --password <пароль> [--allow 192.168.1.10,10.0.0.0/24] [--port 5650] [--no-banner] [--no-help]
                       ShturvalAgent setpass <новый пароль>
                       ShturvalAgent uninstall [--purge]
                       ShturvalAgent debug        запуск без службы (для проверки)

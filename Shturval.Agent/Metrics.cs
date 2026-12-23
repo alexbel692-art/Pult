@@ -170,6 +170,22 @@ sealed class Metrics
         };
     }
 
+    /// <summary>ИБП по USB Windows видит как батарею; ноутбук отличаем по типу корпуса.</summary>
+    static object? Battery()
+    {
+        var b = Wmi.Query(@"root\cimv2", "SELECT Name, BatteryStatus, EstimatedChargeRemaining, EstimatedRunTime FROM Win32_Battery").FirstOrDefault();
+        if (b == null) return null;
+        var type = Wmi.Query(@"root\cimv2", "SELECT PCSystemType FROM Win32_ComputerSystem").FirstOrDefault()?.Num("PCSystemType");
+        var run = b.Num("EstimatedRunTime");
+        return new
+        {
+            name = b.Str("Name"), laptop = type == 2, charge = b.Num("EstimatedChargeRemaining"),
+            // 71582788 минут — «работает от сети», а не прогноз
+            runtimeMin = run is > 0 and < 100000 ? run : null,
+            onBattery = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline,
+        };
+    }
+
     public object Report()
     {
         var os = Wmi.Query(@"root\cimv2", "SELECT Caption, Version, ProductType, FreePhysicalMemory, TotalVisibleMemorySize FROM Win32_OperatingSystem").FirstOrDefault() ?? new();
@@ -205,6 +221,7 @@ sealed class Metrics
                 sizeGB = Math.Round(d.TotalSize / (double)(1L << 30), 1), freeGB = Math.Round(d.TotalFreeSpace / (double)(1L << 30), 1),
             }).ToArray(),
             net = Net(ad),
+            battery = Battery(),
             agentVersion = AgentInfo.Version,
         };
     }

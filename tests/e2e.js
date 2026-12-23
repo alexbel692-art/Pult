@@ -15,13 +15,13 @@ const sha = b => crypto.createHash('sha256').update(b).digest('hex');
 async function open(password = PASS) {
   const ch = await connect('127.0.0.1', PORT, password);
   const wait = new Map(); let n = 0, chunk = null;
-  ch.onMessage = (t, p) => { if (t !== REP) return; const j = JSON.parse(p); if (j.chunk) return chunk(j); const w = wait.get(j.id); wait.delete(j.id); j.ok ? w.res(j.data) : w.rej(new Error(j.error)); };
+  ch.onMessage = (t, p) => { if (t !== REP) return; const j = JSON.parse(p); if (j.chunk) return chunk(j); if (j.event) return ch.onEvent?.(j); const w = wait.get(j.id); wait.delete(j.id); j.ok ? w.res(j.data) : w.rej(new Error(j.error)); };
   ch.onClose = () => { for (const w of wait.values()) w.rej(new Error('закрыто')); };
   ch.req = (cmd, args = {}) => new Promise((res, rej) => { const id = ++n; wait.set(id, { res, rej }); ch.send(REQ, Buffer.from(JSON.stringify({ id, cmd, ...args }))); });
-  ch.put = async (kind, name, buf, sum = sha(buf)) => {
+  ch.put = async (kind, name, buf, sum = sha(buf), extra = {}) => {
     await ch.req('begin', { kind, name, size: buf.length });
     for (let i = 0; i < buf.length; i += 262144) { const p = new Promise(r => (chunk = r)); ch.send(CHUNK, buf.subarray(i, i + 262144)); const a = await p; assert(a.ok, a.error); }
-    return ch.req('end', { sha256: sum });
+    return ch.req('end', { sha256: sum, ...extra });
   };
   return ch;
 }
@@ -50,6 +50,34 @@ async function retry(fn, sec) { for (let i = 0; ; i++) try { return await fn(); 
   await assert.rejects(ch.req('power', { action: 'format' }), /неизвестная/);
   await ch.req('power', { action: 'shutdown', delaySec: 3000, message: 'Проверка "кавычек" и кириллицы' });
   await ch.req('power', { action: 'cancel' });
+
+  // готовые действия
+  const svc = await ch.req('services'); assert(svc.some(s => s.name === 'Spooler') && svc.length > 50);
+  console.log((await ch.req('restartService', { name: 'Themes' })).text);
+  await assert.rejects(ch.req('restartService', { name: 'нет-такой' }), /нет такой/);
+  await assert.rejects(ch.req('restartService', { name: 'ShturvalAgent' }), /сам себя/);
+  console.log((await ch.req('clearPrint')).text, '|', (await ch.req('cleanTemp')).text);
+
+  // заявка «Нужна помощь»: ярлык есть, событие приходит сразу, снимок приложен
+  assert(fs.existsSync(path.join(process.env.PUBLIC, 'Desktop', 'Нужна помощь.lnk')), 'ярлык');
+  assert.strictEqual(await ch.req('help'), null);
+  const event = new Promise(r => (ch.onEvent = r));
+  execFileSync(path.join(process.env.ProgramFiles, 'Shturval Agent', 'ShturvalAgent.exe'), ['callhelp', '--text', 'Не печатает "принтер"'], { stdio: 'inherit', timeout: 60000 });
+  assert.strictEqual((await event).event, 'help');
+  const h = await ch.req('help'); console.log('help', { ...h, shot: h.shot.length });
+  assert.strictEqual(h.text, 'Не печатает "принтер"'); assert(h.user);
+  await ch.req('helpDone', { ticket: h.id }); assert.strictEqual(await ch.req('help'), null);
+
+  // подготовка: проверка полей, программа, новое имя (вступит в силу после перезагрузки)
+  await assert.rejects(ch.req('prepare', { name: 'плохое имя' }), /имя компьютера/);
+  await assert.rejects(ch.req('prepare', { printers: ['принтер'] }), /принтер указывается/);
+  await assert.rejects(ch.req('prepare', { domain: 'нет.домена.test', user: 'u', password: 'p' }), /ввод в домен/);
+  const exeOk = fs.readFileSync(path.join(process.env.SystemRoot, 'System32', 'cmd.exe'));
+  assert.strictEqual((await ch.put('program', 'cmd.exe', exeOk, sha(exeOk), { args: '/c exit 0' })).code, 0);
+  assert.strictEqual((await ch.put('program', 'cmd.exe', exeOk, sha(exeOk), { args: '/c exit 3010' })).reboot, true);
+  await assert.rejects(ch.put('program', 'cmd.exe', exeOk, sha(exeOk), { args: '/c exit 5' }), /код 5/);
+  await assert.rejects(ch.put('program', 'a.bat', exeOk), /\.exe или \.msi/);
+  const prep = await ch.req('prepare', { name: 'E2E-NEW' }); console.log(prep); assert(prep.reboot);
 
   const data = crypto.randomBytes(700000);
   const f1 = await ch.put('file', '..\\..\\Отчёт: 1.txt', data), f2 = await ch.put('file', '..\\..\\Отчёт: 1.txt', data);

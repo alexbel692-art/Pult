@@ -45,6 +45,13 @@ sealed class ManageServer
     readonly CancellationTokenSource _stop = new();
     readonly SemaphoreSlim _collect = new(1, 1);
     readonly Metrics _metrics = new();
+    readonly System.Collections.Concurrent.ConcurrentDictionary<SecureChannel, byte> _open = new();
+
+    /// <summary>О новой заявке сообщаем серверу сразу: {event: "help"}, саму заявку он заберёт командой help.</summary>
+    public ManageServer(HelpDesk help) => help.Added += () =>
+    {
+        foreach (var ch in _open.Keys) _ = Task.Run(async () => { try { await ReplyAsync(ch, new { @event = "help" }); } catch { /* соединение закрылось */ } });
+    };
 
     public void Start() => _ = Task.Run(RunAsync);
     public void Stop() => _stop.Cancel();
@@ -95,7 +102,11 @@ sealed class ManageServer
                 catch (Exception ex) when (ex is EndOfStreamException or IOException or OperationCanceledException) { return; }
 
                 _guard.Success(ip);
-                using (channel) await SessionAsync(channel, ip);
+                using (channel)
+                {
+                    _open[channel] = 0;
+                    try { await SessionAsync(channel, ip); } finally { _open.TryRemove(channel, out _); }
+                }
             }
             catch (Exception ex) when (ex is EndOfStreamException or IOException or OperationCanceledException) { }
             catch (Exception ex) { Log.Write($"канал управления, {ip}: {ex.Message}"); }
@@ -135,6 +146,16 @@ sealed class ManageServer
                         case "inventory": data = await CollectAsync(Inventory.Collect); break;
                         case "power": Power((string?)req["action"] ?? "", (int?)req["delaySec"] ?? 60, (string?)req["message"] ?? "", ip); break;
                         case "removeOldAgent": OldAgent.Remove(); break;
+                        case "services": data = await Task.Run(Actions.Services); break;
+                        case "restartService": data = await Task.Run(() => Actions.RestartService((string?)req["name"] ?? "")); Log.Write($"{ip}: перезапуск службы {req["name"]}"); break;
+                        case "clearPrint": data = await Task.Run(Actions.ClearPrint); Log.Write($"{ip}: очистка очереди печати"); break;
+                        case "cleanTemp": data = await Task.Run(Actions.CleanTemp); Log.Write($"{ip}: удаление временных файлов"); break;
+                        case "help": data = HelpDesk.Next(); break;
+                        case "helpDone": HelpDesk.Done((string?)req["ticket"] ?? ""); break;
+                        case "prepare":
+                            data = await Task.Run(() => Prepare.Apply((string?)req["name"] ?? "", (string?)req["domain"] ?? "", (string?)req["ou"] ?? "", (string?)req["user"] ?? "", (string?)req["password"] ?? "",
+                                req["printers"]?.AsArray().Select(x => (string?)x ?? "").Where(x => x != "").ToArray() ?? []));
+                            break;
                         case "begin":
                             file?.Dispose();
                             file = IncomingFile.Begin((string?)req["kind"] ?? "file", (string?)req["name"] ?? "", (long?)req["size"] ?? -1);
@@ -146,6 +167,13 @@ sealed class ManageServer
                             using (f)
                             {
                                 f.Finish((string?)req["sha256"] ?? "");
+                                if (f.IsProgram)
+                                {
+                                    var args = (string?)req["args"] ?? "";
+                                    Log.Write($"установка от {ip}: {f.FinalPath} {args}");
+                                    data = await Task.Run(() => Prepare.RunProgram(f.FinalPath, args));
+                                    break;
+                                }
                                 Log.Write($"{(f.IsUpdate ? "обновление" : "файл")} от {ip}: {f.FinalPath}");
                                 data = new { path = f.FinalPath, name = Path.GetFileName(f.FinalPath) };
                                 if (f.IsUpdate) StartUpdate(f.FinalPath);
@@ -214,6 +242,7 @@ sealed class IncomingFile : IDisposable
     bool _done;
 
     public bool IsUpdate { get; }
+    public bool IsProgram { get; private init; }
     public string FinalPath { get; }
 
     IncomingFile(FileStream fs, UserContext? user, long size, bool update)
@@ -236,6 +265,14 @@ sealed class IncomingFile : IDisposable
         }
 
         name = CleanName(name);
+        if (kind == "program")
+        {
+            if (!name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !name.EndsWith(".msi", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("программа — это файл .exe или .msi");
+            // каждый раз новая папка внутри закрытой: рядом не окажется чужих библиотек
+            var dir = Path.Combine(AgentConfig.Dir, "programs", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            return new IncomingFile(new FileStream(Path.Combine(dir, name), FileMode.CreateNew, FileAccess.Write, FileShare.None), null, size, false) { IsProgram = true };
+        }
         var user = UserContext.Active();
         try
         {

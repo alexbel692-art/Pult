@@ -29,6 +29,8 @@ static class Installer
                     case "--port": cfg.Port = int.Parse(args[++i]); break;
                     case "--no-banner": cfg.Banner = false; break;
                     case "--banner": cfg.Banner = true; break;
+                    case "--no-help": cfg.HelpIcon = false; break;
+                    case "--help-icon": cfg.HelpIcon = true; break;
                     default: Console.WriteLine($"Неизвестный параметр: {args[i]}"); return 1;
                 }
             }
@@ -77,6 +79,8 @@ static class Installer
             if ((cur & 1) == 0) key.SetValue("SoftwareSASGeneration", cur | 1, RegistryValueKind.DWord);
         }
 
+        HelpShortcut(cfg.HelpIcon);
+
         using (var sc = new ServiceController(AgentService.Name)) sc.Start();
         done = true;
         }
@@ -90,6 +94,28 @@ static class Installer
                           $"доступ: {(cfg.Allow.Count > 0 ? string.Join(", ", cfg.Allow) : "любой адрес")}, " +
                           $"плашка: {(cfg.Banner ? "да" : "нет")}.");
         return 0;
+    }
+
+    static string HelpLink => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), "Нужна помощь.lnk");
+
+    /// <summary>Ярлык «Нужна помощь» для всех пользователей. Не получилось — не повод отменять установку.</summary>
+    static void HelpShortcut(bool on)
+    {
+        try
+        {
+            if (!on) { File.Delete(HelpLink); return; }
+            // WshShell пишет имя файла в кодировке системы — создаём латиницей и переименовываем
+            var tmp = Path.Combine(AgentConfig.Dir, "help.lnk");
+            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
+            dynamic link = shell.CreateShortcut(tmp);
+            link.TargetPath = InstalledExe;
+            link.Arguments = "callhelp";
+            link.IconLocation = Path.Combine(Environment.SystemDirectory, "imageres.dll") + ",94";
+            link.Save();
+            File.Copy(tmp, HelpLink, true); // копия получает права рабочего стола, а не закрытой папки
+            File.Delete(tmp);
+        }
+        catch (Exception ex) { Log.Write("ярлык «Нужна помощь»: " + ex.Message); }
     }
 
     /// <summary>
@@ -143,6 +169,7 @@ static class Installer
         KillOtherInstances();
         Run("sc.exe", "delete", AgentService.Name);
         Run("netsh", "advfirewall", "firewall", "delete", "rule", $"name={FirewallRule}");
+        try { File.Delete(HelpLink); } catch { }
         if (args.Contains("--purge"))
             try { Directory.Delete(AgentConfig.Dir, true); } catch { }
         Console.WriteLine($"Агент удалён. Папку {InstallDir} можно удалить вручную.");
